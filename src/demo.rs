@@ -20,6 +20,20 @@ pub fn run() -> bool {
         std::fs::write(&a[3], raw).unwrap();
         return true;
     }
+    if a.get(1).map(String::as_str) == Some("--mini") {
+        // --mini <h|v> <details 0|1> <dark|light> <busy|calm> <out.bgra>, prints the size
+        let look = MiniLook { on: true, vertical: a[2] == "v", show: [true; 3], details: a[3] == "1" };
+        let pct = if a[5] == "busy" { [38.0, 93.0, 12.0] } else { [7.0, 52.0, 1.0] };
+        let sys = Sys { pct, mem_free: GB + GB / 8, disk_bytes: 14 << 20, ..Default::default() };
+        let scale: f32 = std::env::var("DEMO_SCALE").ok().and_then(|s| s.parse().ok()).unwrap_or(2.0);
+        let (w, h) = mini_size(&look);
+        let mut c = Canvas::new((w * scale).ceil() as i32, (h * scale).ceil() as i32, scale);
+        draw_mini(&mut c, &look, &sys, a[4] == "light", false);
+        let mut raw: Vec<u8> = [c.w, c.h].iter().flat_map(|v| v.to_le_bytes()).collect();
+        raw.extend(c.pixels().iter().flat_map(|p| p.to_le_bytes()));
+        std::fs::write(&a[6], raw).unwrap();
+        return true;
+    }
     if a.get(1).map(String::as_str) != Some("--render") {
         return false;
     }
@@ -92,6 +106,7 @@ pub fn run() -> bool {
     ui.tab = a[3].parse().unwrap();
     ui.light = a[4] == "light";
     ui.autostart = true;
+    ui.mini.on = true;
     let dialog = |title: &str, text: &str, button, force| Some(Dialog { key: "video".into(), title: title.into(), text: text.into(), button, force: if force { vec![(1, 1)] } else { vec![] } });
     ui.dialog = match a[5].as_str() {
         "close" => dialog("Close Video Editor?", "This closes its window. The app is asked to close normally, so it can still ask you to save your work.", "Close it", false),

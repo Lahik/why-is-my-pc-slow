@@ -1,6 +1,6 @@
 [package]
 name = "why-is-my-pc-slow"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
 description = "A tiny Windows tray app that tells you why your PC is slow"
 authors = ["Lahik"]

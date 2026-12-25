@@ -48,9 +48,24 @@ pub enum Action {
     Pin,
     Hide,
     Autostart,
+    Mini,
+    Vertical(bool),
+    Show(usize),
+    Details,
     Dismiss,
     /// A surface that only highlights or blocks clicks behind it.
     Nothing(String),
+}
+
+/// How the mini bar looks.
+#[derive(Clone, Copy, PartialEq)]
+pub struct MiniLook {
+    pub on: bool,
+    pub vertical: bool,
+    /// Processor, memory, disk.
+    pub show: [bool; 3],
+    /// Small extra text, such as free memory.
+    pub details: bool,
 }
 
 pub struct Dialog {
@@ -65,7 +80,8 @@ pub struct Dialog {
 pub struct Ui {
     pub tab: usize,
     pub sort: usize,
-    pub scroll: [f32; 3],
+    pub scroll: [f32; 4],
+    pub mini: MiniLook,
     pub hover: Option<Action>,
     pub dialog: Option<Dialog>,
     pub toast: Option<(String, u64)>,
@@ -91,7 +107,8 @@ pub struct View<'a> {
 impl Ui {
     pub fn new() -> Ui {
         Ui {
-            tab: 0, sort: MEM, scroll: [0.0; 3], hover: None, dialog: None, toast: None, pinned: false, autostart: false,
+            tab: 0, sort: MEM, scroll: [0.0; 4], hover: None,
+            mini: MiniLook { on: false, vertical: false, show: [true; 3], details: true }, dialog: None, toast: None, pinned: false, autostart: false,
             light: false, height: HEIGHT, hits: Vec::new(), content: 0.0, order: Vec::new(), want_icons: Vec::new(),
         }
     }
@@ -145,7 +162,8 @@ impl Ui {
         let end = match self.tab {
             0 => self.reasons(c, v, top, area),
             1 => self.apps(c, v, top, area),
-            _ => self.history(c, v, top, area),
+            2 => self.history(c, v, top, area),
+            _ => self.options(c, top, area),
         };
         self.content = end - top;
         let max = (self.content - area.h).max(0.0);
@@ -222,9 +240,7 @@ impl Ui {
     }
 
     fn load_color(&self, i: usize, pct: f32) -> u32 {
-        let t = self.theme();
-        let warn = [60.0, 80.0, 60.0][i];
-        if pct >= SLOW[i] { t.red } else if pct >= warn { t.amber } else { t.blue }
+        load_color(self.theme(), i, pct)
     }
 
     fn tabs(&mut self, c: &mut Canvas) {
@@ -466,21 +482,93 @@ impl Ui {
         y + 16.0
     }
 
+    fn switch(&mut self, c: &mut Canvas, x: f32, y: f32, on: bool) {
+        let t = self.theme();
+        let (track, knob) = if on { (t.blue, t.on) } else { (t.line, t.muted) };
+        c.fill(Box2::new(x, y, 34.0, 18.0), 9.0, track, 1.0);
+        c.fill(Box2::new(if on { x + 19.0 } else { x + 3.0 }, y + 3.0, 12.0, 12.0), 6.0, knob, 1.0);
+    }
+
     fn footer(&mut self, c: &mut Canvas) {
         let t = self.theme();
         let y = MARGIN + self.height - FOOT;
         c.fill(Box2::new(MARGIN, y, WIDTH, 1.0), 0.0, t.line, 1.0);
-        let a = Action::Autostart;
+        let x = MARGIN + PAD;
+        self.switch(c, x, y + 12.0, self.mini.on);
+        let color = if self.on(&Action::Mini) { t.text } else { t.muted };
+        c.text("Mini bar on screen", Box2::new(x + 42.0, y, 130.0, FOOT), 12.0, Font::Normal, color, Align::Left);
+        self.hits.push((Box2::new(x, y + 4.0, 174.0, FOOT - 8.0), Action::Mini));
+        let b = Box2::new(MARGIN + WIDTH - PAD - 92.0, y + 7.0, 92.0, 28.0);
+        let a = Action::Tab(3);
+        let active = self.tab == 3;
+        if active || self.on(&a) {
+            c.fill(b, 6.0, t.hover, 1.0);
+        }
+        let color = if active || self.on(&a) { t.text } else { t.muted };
+        c.text("\u{E713}", Box2::new(b.x + 10.0, b.y, 18.0, b.h), 14.0, Font::Icon, color, Align::Left);
+        c.text("Settings", Box2::new(b.x + 32.0, b.y, 60.0, b.h), 12.0, Font::Normal, color, Align::Left);
+        self.hits.push((b, a));
+    }
+
+    /// The settings screen.
+    fn options(&mut self, c: &mut Canvas, top: f32, area: Box2) -> f32 {
+        let t = self.theme();
+        let x = area.x + PAD;
+        let w = WIDTH - 2.0 * PAD;
+        let m = self.mini;
+        let card = |c: &mut Canvas, y: f32, h: f32| {
+            c.fill(Box2::new(x, y, w, h), 9.0, t.card, 1.0);
+            if t.bg == LIGHT.bg {
+                c.outline(Box2::new(x, y, w, h), 9.0, t.line);
+            }
+        };
+        let label = |c: &mut Canvas, y: f32, title: &str, sub: &str| {
+            let h = if sub.is_empty() { 44.0 } else { 20.0 };
+            let top = if sub.is_empty() { y } else { y + 5.0 };
+            c.text(title, Box2::new(x + 14.0, top, 220.0, h), 13.0, Font::Normal, t.text, Align::Left);
+            c.text(sub, Box2::new(x + 14.0, y + 23.0, 290.0, 17.0), 11.5, Font::Normal, t.muted, Align::Left);
+        };
+        let mut y = top;
+        c.text("Mini bar", Box2::new(x, y, w, 22.0), 12.5, Font::Bold, t.text, Align::Left);
+        y += 26.0;
+        card(c, y, 184.0);
+        label(c, y, "Show the mini bar", "Drag it anywhere. Click it to open this panel.");
+        self.switch(c, x + w - 48.0, y + 13.0, m.on);
+        self.push(Box2::new(x, y, w, 46.0), &area, Action::Mini);
+        y += 46.0;
+        label(c, y, "Direction", "");
+        for (i, name) in ["Horizontal", "Vertical"].iter().enumerate() {
+            let a = Action::Vertical(i == 1);
+            self.chip(c, Box2::new(x + w - 194.0 + i as f32 * 92.0, y + 8.0, 88.0, 28.0), name, m.vertical == (i == 1), a, &area);
+        }
+        y += 44.0;
+        label(c, y, "Values", "");
+        for (i, name) in ["Processor", "Memory", "Disk"].iter().enumerate() {
+            self.chip(c, Box2::new(x + w - 252.0 + i as f32 * 82.0, y + 8.0, 78.0, 28.0), name, m.show[i], Action::Show(i), &area);
+        }
+        y += 46.0;
+        label(c, y, "Small details", "Free memory and disk speed next to the percentages.");
+        self.switch(c, x + w - 48.0, y + 13.0, m.details);
+        self.push(Box2::new(x, y, w, 46.0), &area, Action::Details);
+        y += 60.0;
+        c.text("General", Box2::new(x, y, w, 22.0), 12.5, Font::Bold, t.text, Align::Left);
+        y += 26.0;
+        card(c, y, 48.0);
+        label(c, y, "Start with Windows", "Opens quietly next to the clock when you sign in.");
+        self.switch(c, x + w - 48.0, y + 14.0, self.autostart);
+        self.push(Box2::new(x, y, w, 48.0), &area, Action::Autostart);
+        y += 56.0;
+        c.text(concat!("Version ", env!("CARGO_PKG_VERSION")), Box2::new(x, y, w, 20.0), 11.5, Font::Normal, t.faint, Align::Left);
+        y + 26.0
+    }
+
+    fn chip(&mut self, c: &mut Canvas, b: Box2, name: &str, active: bool, a: Action, area: &Box2) {
+        let t = self.theme();
         let hot = self.on(&a);
-        let b = Box2::new(MARGIN + PAD, y + 12.0, 34.0, 18.0);
-        let (track, knob) = if self.autostart { (t.blue, t.on) } else { (t.line, t.muted) };
-        c.fill(b, 9.0, track, 1.0);
-        let kx = if self.autostart { b.x + 19.0 } else { b.x + 3.0 };
-        c.fill(Box2::new(kx, b.y + 3.0, 12.0, 12.0), 6.0, knob, 1.0);
-        let label = Box2::new(b.x + 42.0, y, 130.0, FOOT);
-        c.text("Start with Windows", label, 12.0, Font::Normal, if hot { t.text } else { t.muted }, Align::Left);
-        self.hits.push((Box2::new(b.x, y + 4.0, 174.0, FOOT - 8.0), a));
-        c.text(concat!("v", env!("CARGO_PKG_VERSION")), Box2::new(MARGIN + WIDTH - 116.0, y, 100.0, FOOT), 11.5, Font::Normal, t.faint, Align::Right);
+        c.fill(b, 6.0, if active { t.blue } else if hot { t.line } else { t.hover }, 1.0);
+        let (font, color) = if active { (Font::Bold, t.on) } else { (Font::Normal, t.text) };
+        c.text(name, b, 12.0, font, color, Align::Center);
+        self.push(b, area, a);
     }
 
     fn toast(&mut self, c: &mut Canvas, now: u64) {
@@ -527,6 +615,66 @@ impl Ui {
         self.hits.push((yes, Action::Confirm));
         self.dialog = Some(d);
     }
+}
+
+fn load_color(t: &Theme, i: usize, pct: f32) -> u32 {
+    let warn = [60.0, 80.0, 60.0][i];
+    if pct >= SLOW[i] { t.red } else if pct >= warn { t.amber } else { t.blue }
+}
+
+/// Shadow around the mini bar.
+pub const MINI_MARGIN: f32 = 8.0;
+
+/// Size of one value in the mini bar. It never depends on the numbers, so the bar does not wobble.
+fn mini_cell(m: &MiniLook) -> (f32, f32) {
+    match (m.vertical, m.details) {
+        (false, false) => (62.0, 30.0),
+        (false, true) => (78.0, 42.0),
+        (true, false) => (66.0, 27.0),
+        (true, true) => (128.0, 27.0),
+    }
+}
+
+/// Size of the mini bar with its shadow, in 96-DPI units.
+pub fn mini_size(m: &MiniLook) -> (f32, f32) {
+    let n = m.show.iter().filter(|s| **s).count() as f32;
+    let (w, h) = mini_cell(m);
+    let (w, h) = if m.vertical { (w + 8.0, h * n + 8.0) } else { (w * n + 8.0, h) };
+    (w + 2.0 * MINI_MARGIN, h + 2.0 * MINI_MARGIN)
+}
+
+pub fn draw_mini(c: &mut Canvas, m: &MiniLook, s: &Sys, light: bool, hover: bool) {
+    let t = if light { &LIGHT } else { &DARK };
+    let (w, h) = mini_size(m);
+    let b = Box2::new(MINI_MARGIN, MINI_MARGIN, w - 2.0 * MINI_MARGIN, h - 2.0 * MINI_MARGIN);
+    c.set_clip(None);
+    c.clear(if hover { t.hover } else { t.bg });
+    let (cw, ch) = mini_cell(m);
+    let (mut x, mut y) = (b.x + 4.0, if m.vertical { b.y + 4.0 } else { b.y });
+    let small = ["CPU".to_string(), format!("{} free", bytes(s.mem_free)), format!("{}/s", bytes(s.disk_bytes))];
+    for i in (0..3).filter(|i| m.show[*i]) {
+        let pct = s.pct[i].round();
+        let color = load_color(t, i, pct);
+        // Busy values are coloured as a whole, so they stand out at a glance.
+        let text = if color == t.blue { t.text } else { color };
+        let glyph = ["\u{E950}", "\u{E964}", "\u{EDA2}"][i];
+        let row = if m.details && !m.vertical { 27.0 } else { ch };
+        c.text(glyph, Box2::new(x + 6.0, y, 18.0, row), 15.0, Font::Icon, color, Align::Left);
+        c.text(&format!("{pct:.0}%"), Box2::new(x + 26.0, y - 1.0, 38.0, row), 13.0, Font::Bold, text, Align::Left);
+        if m.details && m.vertical {
+            c.text(&small[i], Box2::new(x + 60.0, y, cw - 64.0, row), 10.5, Font::Normal, t.muted, Align::Right);
+        } else if m.details {
+            c.text(&small[i], Box2::new(x + 6.0, y + 23.0, cw - 8.0, 14.0), 10.5, Font::Normal, t.muted, Align::Left);
+        }
+        if m.vertical {
+            y += ch;
+        } else {
+            x += cw;
+        }
+    }
+    let r = if m.vertical { 9.0 } else { 10.0 };
+    c.outline(b, r, t.line);
+    c.finish(b, r, MINI_MARGIN);
 }
 
 /// Three small bars for the tray: processor, memory and disk, each with a height and a colour.

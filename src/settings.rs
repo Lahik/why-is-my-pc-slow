@@ -4,9 +4,11 @@ use crate::gfx::wide;
 use std::ptr::null_mut;
 use windows_sys::Win32::System::Registry::*;
 
-const OWN: &str = "Software\\WhyIsMyPcSlow";
+/// Keeps test builds apart from the real app: own window, own settings, own startup entry.
+pub const ID: &str = if cfg!(feature = "demo") { "WhyIsMyPcSlowTest" } else { "WhyIsMyPcSlow" };
+const OWN: &str = if cfg!(feature = "demo") { "Software\\WhyIsMyPcSlowTest" } else { "Software\\WhyIsMyPcSlow" };
 const RUN: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-const NAME: &str = "WhyIsMyPcSlow";
+const NAME: &str = ID;
 
 fn number(key: &str, name: &str) -> Option<u32> {
     let (mut v, mut size) = (0u32, 4u32);
@@ -21,9 +23,21 @@ pub fn flag(name: &str) -> bool {
     number(OWN, name) == Some(1)
 }
 
+/// A yes/no setting that starts as `default`.
+pub fn choice(name: &str, default: bool) -> bool {
+    number(OWN, name).map_or(default, |v| v == 1)
+}
+
+pub fn get(name: &str) -> Option<i32> {
+    number(OWN, name).map(|v| v as i32)
+}
+
+pub fn set(name: &str, v: i32) {
+    unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, wide(OWN).as_ptr(), wide(name).as_ptr(), REG_DWORD, &v as *const i32 as _, 4) };
+}
+
 pub fn set_flag(name: &str, on: bool) {
-    let v = on as u32;
-    unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, wide(OWN).as_ptr(), wide(name).as_ptr(), REG_DWORD, &v as *const u32 as _, 4) };
+    set(name, on as i32);
 }
 
 pub fn light_theme() -> bool {

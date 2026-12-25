@@ -6,6 +6,7 @@ mod apps;
 #[cfg(feature = "demo")]
 mod demo;
 mod gfx;
+mod mini;
 mod monitor;
 mod place;
 mod settings;
@@ -14,6 +15,7 @@ mod ui;
 use analyse::{analyse, Facts, Finding, Known};
 use apps::{Infos, Windows};
 use gfx::{wide, Canvas};
+use mini::Mini;
 use monitor::{now, App, Monitor, SLOW};
 use place::{place, Rect};
 use std::cell::RefCell;
@@ -30,7 +32,6 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::Shell::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-const CLASS: &str = "WhyIsMyPcSlowPanel";
 const TITLE: &str = "Why Is My PC Slow";
 const PAGE: &str = "https://github.com/Lahik/why-is-my-pc-slow";
 const WM_TRAY: u32 = WM_APP + 1;
@@ -69,6 +70,7 @@ struct Panel {
     pending: Option<Pending>,
     tray_look: [(i32, u32); 3],
     tray_icon: HICON,
+    mini: Mini,
 }
 
 thread_local!(static PANEL: RefCell<Option<Panel>> = const { RefCell::new(None) });
@@ -76,6 +78,10 @@ thread_local!(static PANEL: RefCell<Option<Panel>> = const { RefCell::new(None) 
 /// Runs `f` on the panel. Windows sometimes calls back while it is already in use; those calls are skipped.
 fn with<R>(f: impl FnOnce(&mut Panel) -> R) -> Option<R> {
     PANEL.with(|p| p.try_borrow_mut().ok().and_then(|mut p| p.as_mut().map(f)))
+}
+
+fn class_name() -> String {
+    format!("{}Panel", settings::ID)
 }
 
 fn tray_data(hwnd: HWND) -> NOTIFYICONDATAW {
@@ -128,6 +134,8 @@ impl Panel {
         unsafe {
             if self.open {
                 SetTimer(self.hwnd, TIMER, 1000, None);
+            } else if self.ui.mini.on {
+                SetCoalescableTimer(self.hwnd, TIMER, 2000, None, 300);
             } else {
                 // Windows may group this with other wake-ups, which saves battery.
                 SetCoalescableTimer(self.hwnd, TIMER, 5000, None, 1000);
@@ -146,6 +154,7 @@ impl Panel {
             }
         }
         self.tray(false);
+        self.update_mini();
         if self.open {
             if self.ticks % 60 == 0 {
                 self.mon.find_disks();
@@ -231,16 +240,41 @@ impl Panel {
         unsafe { SetWindowPos(self.hwnd, HWND_TOPMOST, pos.0, pos.1, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE) };
     }
 
-    /// Steps aside when the Claude overlay has moved or grown into the panel.
+    fn avoid(&self) -> Vec<Rect> {
+        claude_overlay().into_iter().chain(self.mini.rect()).collect()
+    }
+
+    fn update_mini(&mut self) {
+        if self.ui.mini.on {
+            self.ui.light = settings::light_theme();
+        }
+        self.mini.update(&self.ui.mini, &self.mon.sys, self.ui.light, claude_overlay());
+    }
+
+    fn draw_mini(&mut self) {
+        self.mini.draw(&self.ui.mini, &self.mon.sys, self.ui.light);
+    }
+
+    /// Stores a change to the mini bar and shows it at once.
+    fn mini_changed(&mut self) {
+        mini::save_look(&self.ui.mini);
+        self.update_mini();
+        if self.open {
+            self.keep_clear();
+        }
+        self.timer();
+    }
+
+    /// Steps aside when the Claude overlay or the mini bar has moved or grown into the panel.
     fn keep_clear(&mut self) {
         if self.dragging {
             return;
         }
-        let Some(o) = claude_overlay() else { return };
-        let (w, h) = self.size();
-        if Rect::at(self.pos.0, self.pos.1, w, h).overlap(&o) > 0 {
+        let (avoid, (w, h)) = (self.avoid(), self.size());
+        let here = Rect::at(self.pos.0, self.pos.1, w, h);
+        if avoid.iter().any(|o| here.overlap(o) > 0) {
             let s = screen(unsafe { MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST) });
-            let to = place(self.pos, (w, h), s.work, Some(o));
+            let to = place(self.pos, (w, h), s.work, &avoid);
             if to != self.pos {
                 self.move_to(to);
             }
@@ -264,12 +298,12 @@ impl Panel {
         };
         self.ui.light = settings::light_theme();
         self.ui.autostart = settings::autostart();
-        self.ui.scroll = [0.0; 3];
+        self.ui.scroll = [0.0; 4];
         self.resize(s.scale, s.work);
         let size = self.size();
         let x = if s.work.l > s.full.l { s.work.l } else { s.work.r - size.0 };
         let y = if s.work.t > s.full.t { s.work.t } else { s.work.b - size.1 };
-        self.move_to(place((x, y), size, s.work, claude_overlay()));
+        self.move_to(place((x, y), size, s.work, &self.avoid()));
 
         self.open = true;
         self.ticks = 0;
@@ -370,6 +404,27 @@ impl Panel {
             Action::Autostart => {
                 settings::set_autostart(!self.ui.autostart);
                 self.ui.autostart = settings::autostart();
+            }
+            Action::Mini => {
+                self.ui.mini.on = !self.ui.mini.on;
+                self.mini_changed();
+            }
+            Action::Vertical(v) => {
+                self.ui.mini.vertical = v;
+                self.mini_changed();
+            }
+            Action::Show(i) => {
+                let show = &mut self.ui.mini.show;
+                show[i] = !show[i];
+                if *show == [false; 3] {
+                    show[i] = true; // an empty bar would be of no use
+                    self.say("The mini bar needs at least one value.".into());
+                }
+                self.mini_changed();
+            }
+            Action::Details => {
+                self.ui.mini.details = !self.ui.mini.details;
+                self.mini_changed();
             }
             Action::Dismiss => self.ui.toast = None,
             Action::Cancel => self.ui.dialog = None,
@@ -477,8 +532,15 @@ fn menu(hwnd: HWND) {
     unsafe {
         let m = CreatePopupMenu();
         let auto = settings::autostart();
+        let look = mini::load_look();
+        let tick = |on: bool| MF_STRING | if on { MF_CHECKED } else { 0 };
         AppendMenuW(m, MF_STRING, 1, wide("Open").as_ptr());
-        AppendMenuW(m, MF_STRING | if auto { MF_CHECKED } else { 0 }, 2, wide("Start with Windows").as_ptr());
+        AppendMenuW(m, MF_STRING, 7, wide("Settings").as_ptr());
+        AppendMenuW(m, MF_SEPARATOR, 0, null());
+        AppendMenuW(m, tick(look.on), 5, wide("Mini bar on screen").as_ptr());
+        AppendMenuW(m, tick(look.vertical), 6, wide("Vertical mini bar").as_ptr());
+        AppendMenuW(m, MF_SEPARATOR, 0, null());
+        AppendMenuW(m, tick(auto), 2, wide("Start with Windows").as_ptr());
         AppendMenuW(m, MF_STRING, 3, wide("Help and project page").as_ptr());
         AppendMenuW(m, MF_SEPARATOR, 0, null());
         AppendMenuW(m, MF_STRING, 4, wide("Exit").as_ptr());
@@ -499,6 +561,15 @@ fn menu(hwnd: HWND) {
             }
             3 => drop(ShellExecuteW(null_mut(), wide("open").as_ptr(), wide(PAGE).as_ptr(), null(), null(), SW_SHOWNORMAL)),
             4 => drop(DestroyWindow(hwnd)),
+            5 | 6 => drop(with(|p| {
+                p.act(if pick == 5 { Action::Mini } else { Action::Vertical(!look.vertical) });
+                p.redraw();
+            })),
+            7 => drop(with(|p| {
+                p.ui.tab = 3;
+                p.show();
+                p.redraw();
+            })),
             _ => {}
         }
     }
@@ -592,8 +663,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
             } else {
                 match w as u16 {
                     VK_ESCAPE => p.hide(),
-                    VK_LEFT => p.ui.tab = (p.ui.tab + 2) % 3,
-                    VK_RIGHT | VK_TAB => p.ui.tab = (p.ui.tab + 1) % 3,
+                    VK_LEFT => p.ui.tab = (p.ui.tab + 3) % 4,
+                    VK_RIGHT | VK_TAB => p.ui.tab = (p.ui.tab + 1) % 4,
                     VK_UP => p.ui.scroll_by(-46.0),
                     VK_DOWN => p.ui.scroll_by(46.0),
                     VK_PRIOR => p.ui.scroll_by(-300.0),
@@ -604,12 +675,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
             p.redraw();
         })),
         WM_DPICHANGED | WM_DISPLAYCHANGE => drop(with(|p| {
+            p.update_mini();
             if p.open {
                 let s = screen(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST));
                 p.resize(s.scale, s.work);
                 p.redraw();
                 if !p.dragging {
-                    let to = place(p.pos, p.size(), s.work, claude_overlay());
+                    let to = place(p.pos, p.size(), s.work, &p.avoid());
                     p.move_to(to);
                 }
             }
@@ -637,9 +709,9 @@ fn main() {
     }
     let quiet = std::env::args().any(|a| a == "--tray");
     unsafe {
-        CreateMutexW(null(), 0, wide("Local\\WhyIsMyPcSlow").as_ptr());
+        CreateMutexW(null(), 0, wide(&format!("Local\\{}", settings::ID)).as_ptr());
         if GetLastError() == ERROR_ALREADY_EXISTS {
-            let h = FindWindowW(wide(CLASS).as_ptr(), null());
+            let h = FindWindowW(wide(&class_name()).as_ptr(), null());
             if !h.is_null() && !quiet {
                 let mut pid = 0;
                 GetWindowThreadProcessId(h, &mut pid);
@@ -652,7 +724,7 @@ fn main() {
         let mut class: WNDCLASSW = zeroed();
         class.lpfnWndProc = Some(wndproc);
         class.hInstance = instance;
-        let name = wide(CLASS);
+        let name = wide(&class_name());
         class.lpszClassName = name.as_ptr();
         class.hIcon = LoadIconW(instance, 1 as _);
         RegisterClassW(&class);
@@ -664,10 +736,11 @@ fn main() {
         let mut panel = Panel {
             hwnd, mon: Monitor::new(), infos: Infos::default(), ui: Ui::new(), canvas: None, known: Vec::new(),
             findings: Vec::new(), windows: Windows::default(), open: false, hidden_at: 0, ticks: 0, pos: (0, 0),
-            dragging: false, pressed: None, pending: None, tray_look: [(0, 0); 3], tray_icon: null_mut(),
+            dragging: false, pressed: None, pending: None, tray_look: [(0, 0); 3], tray_icon: null_mut(), mini: Mini::new(instance),
         };
         panel.mon.sample_apps();
         panel.ui.pinned = settings::flag("Pinned");
+        panel.ui.mini = mini::load_look();
         panel.tray(true);
         settings::repair_autostart();
         let first = !settings::flag("Seen");

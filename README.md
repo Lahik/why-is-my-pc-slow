@@ -21,6 +21,7 @@ Task Manager shows a wall of numbers and leaves the thinking to you. When a lapt
 - **Live CPU, memory and disk use** with small charts
 - **Apps sorted by CPU, memory or read/write speed**. All processes of one app are added up, so a browser is one line and not 30
 - **Finds hidden memory use** that belongs to no app in the list, and names a possible suspect when there is one
+- **Mini bar**: a small always-on-top bar with CPU, memory and disk percentages, horizontal or vertical
 - **History**: charts of the last hour and a list of slow moments with their cause, so you can check *after* the lag
 - **Closes an app safely**: it always asks you first, then asks the app to close normally so you can save your work. Force close is a separate second question
 - **Dark and light theme**, follows your Windows setting
@@ -31,6 +32,14 @@ Task Manager shows a wall of numbers and leaves the thinking to you. When a lapt
 
 It does not close anything by itself, does not "clean" memory and does not delete files. "RAM cleaners" often make a PC slower, because Windows has to load everything again.
 
+## Mini bar: CPU, RAM and disk usage always on screen
+
+![Small always-on-top bar showing CPU, RAM and disk usage percentages on Windows, horizontal and vertical, next to its settings](docs/cpu-ram-disk-usage-mini-bar-windows.png)
+
+Turn on **Mini bar on screen** at the bottom of the panel. Drag it where you like, and click it to open the full panel. A value turns orange when it gets busy and red when it slows you down.
+
+Click **Settings** to choose the direction, which values to show, and whether to add small details such as free memory. It hides by itself while a video, game or presentation is in full screen.
+
 ## How light is it?
 
 Measured on the laptop it was built on (Intel Core i5-1135G7, Windows 10, about 500 running processes):
@@ -38,13 +47,14 @@ Measured on the laptop it was built on (Intel Core i5-1135G7, Windows 10, about 
 | | Memory (private) | Processor |
 | --- | --- | --- |
 | In the tray | about 2 to 4 MB | about 0.01% |
+| With the mini bar | about 2 to 4 MB | about 0.01% |
 | Panel open | about 5 MB | about 0.6% |
 
 ## Install
 
 1. [Download `why-is-my-pc-slow.exe`](https://github.com/Lahik/why-is-my-pc-slow/releases/latest/download/why-is-my-pc-slow.exe) and put it in a folder where it can stay.
 2. Double-click it. The panel opens, and three small bars appear next to the clock.
-3. Optional: turn on **Start with Windows** at the bottom of the panel.
+3. Optional: click **Settings** in the panel and turn on **Start with Windows**.
 
 **Windows shows "Windows protected your PC"?** That appears for new apps without a paid certificate. Click **More info**, then **Run anyway**. If you would rather not, you can [build it yourself](#build-from-source).
 
@@ -52,7 +62,7 @@ Measured on the laptop it was built on (Intel Core i5-1135G7, Windows 10, about 
 
 **Requirements:** 64-bit Windows 10. Windows 11 should work too, but has not been tested yet.
 
-**Remove it:** turn off **Start with Windows**, right-click the tray icon, choose **Exit** and delete the file. Two small settings stay in the registry under `HKEY_CURRENT_USER\Software\WhyIsMyPcSlow`, which you can delete too.
+**Remove it:** turn off **Start with Windows**, right-click the tray icon, choose **Exit** and delete the file. A few small settings stay in the registry under `HKEY_CURRENT_USER\Software\WhyIsMyPcSlow`, which you can delete too.
 
 ## How to use
 
@@ -62,10 +72,12 @@ Measured on the laptop it was built on (Intel Core i5-1135G7, Windows 10, about 
 | Point at the tray icon | See CPU, memory and disk use |
 | Click **CPU**, **Memory** or **Read/write** | Sort the apps |
 | Click the **X** next to an app | Close it, after a confirmation |
+| Click **Mini bar on screen** | Show or hide the mini bar |
+| Click **Settings** | Change the mini bar and startup |
 | Click the pin | Keep the panel open while you work |
 | Drag the top of the panel | Move it |
 | `Esc`, arrow keys, `Tab` | Close, scroll, switch tabs |
-| Right-click the tray icon | Menu with **Start with Windows** and **Exit** |
+| Right-click the tray icon | Menu with the mini bar, settings, startup and **Exit** |
 
 The three bars in the tray icon are processor, memory and disk. Green is fine, orange is busy, red is what slows you down.
 
@@ -84,6 +96,9 @@ Drivers and services can hold memory that belongs to no app. The panel points it
 
 **Is it safe to close the apps it shows?**
 Windows' own parts are locked. Other apps are asked to close normally first, so they can offer to save your work. Only ending an app at once can lose unsaved work. That is a separate red button, and it ends only the processes you confirmed.
+
+**How can I always see CPU and RAM usage on my screen in Windows?**
+Turn on the mini bar. It stays on top of other windows, and you can drag it to any corner.
 
 **Does "Read/write" mean disk use?**
 Mostly. It is everything an app reads and writes, which can include files that are already in memory. The disk figure at the top is the real use of the disk.
@@ -116,7 +131,7 @@ The app is written to `target\release\why-is-my-pc-slow.exe`. Run the tests with
 
 ## How it works
 
-It is written in Rust and talks to Windows directly, without a browser engine or a UI framework, which is why it needs so little memory. In the tray it reads the totals every 5 seconds and the list of processes once a minute. The list is read more often only while the panel is open. History is kept in memory and is gone when you exit.
+It is written in Rust and talks to Windows directly, without a browser engine or a UI framework, which is why it needs so little memory. In the tray it reads the totals every 5 seconds (every 2 with the mini bar) and the list of processes once a minute. The list is read more often only while the panel is open. History is kept in memory and is gone when you exit.
 
 The advice lives in [`src/analyse.rs`](src/analyse.rs) as short, readable rules.
 
