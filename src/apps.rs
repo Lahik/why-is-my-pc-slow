@@ -125,7 +125,7 @@ fn description(path: &str) -> Option<String> {
 /// Closing one of these would log the user out, crash Windows or do nothing useful.
 const NEVER: &[&str] = &[
     "system", "registry", "memory compression", "secure system", "smss", "csrss", "wininit", "winlogon", "services",
-    "lsass", "lsaiso", "svchost", "fontdrvhost", "dwm", "explorer", "sihost", "ctfmon", "taskhostw", "conhost",
+    "lsass", "lsaiso", "svchost", "fontdrvhost", "dwm", "explorer", "sihost", "ctfmon", "taskhostw", "conhost", "openconsole",
     "runtimebroker", "dllhost", "shellexperiencehost", "startmenuexperiencehost", "searchapp", "searchui", "searchhost",
     "applicationframehost", "textinputhost", "lockapp", "logonui", "userinit", "audiodg", "spoolsv", "msmpeng",
     "nissrv", "securityhealthservice", "securityhealthsystray", "smartscreen", "shellhost", "wudfhost",
@@ -236,26 +236,29 @@ pub fn own_session(procs: &[(u32, i64)]) -> Vec<(u32, i64)> {
     procs.iter().copied().filter(|p| session(p.0) == own).collect()
 }
 
-pub fn running(procs: &[(u32, i64)]) -> bool {
-    procs.iter().any(|p| match open_same(p.0, p.1, 0) {
-        Some(h) => {
-            unsafe { CloseHandle(h) };
-            true
-        }
-        None => false,
-    })
+/// How many of these processes are still running.
+pub fn running(procs: &[(u32, i64)]) -> usize {
+    let mut n = 0;
+    for h in procs.iter().filter_map(|p| open_same(p.0, p.1, 0)) {
+        unsafe { CloseHandle(h) };
+        n += 1;
+    }
+    n
 }
 
-/// Asks every window of the app to close, the same as clicking its X. Returns how many were asked.
-pub fn ask_to_close(app: &App) -> usize {
+/// Asks every window of the app to close, the same as clicking its X. Returns the processes that
+/// were asked. Others may share the name without belonging to the same program.
+pub fn ask_to_close(app: &App) -> Vec<(u32, i64)> {
     let w = Windows::read();
-    let mut asked = 0;
+    let mut asked = Vec::new();
     for &(h, pid) in &w.all {
         let Some(p) = app.procs.iter().find(|p| p.0 == pid) else { continue };
         if let Some(open) = open_same(p.0, p.1, 0) {
             unsafe {
                 CloseHandle(open);
-                asked += (PostMessageW(h, WM_CLOSE, 0, 0) != 0) as usize;
+                if PostMessageW(h, WM_CLOSE, 0, 0) != 0 && !asked.contains(p) {
+                    asked.push(*p);
+                }
             }
         }
     }
@@ -271,7 +274,7 @@ pub fn force_close(procs: &[(u32, i64)]) -> bool {
                 all &= TerminateProcess(h, 1) != 0;
                 CloseHandle(h);
             },
-            None => all &= !running(&[(pid, created)]),
+            None => all &= running(&[(pid, created)]) == 0,
         }
     }
     all

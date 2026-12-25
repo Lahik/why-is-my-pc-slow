@@ -20,7 +20,7 @@ Task Manager shows a wall of numbers and leaves the thinking to you. When a lapt
 - **Suggests what to do** for each reason
 - **Live CPU, memory and disk use** with small charts
 - **Apps sorted by CPU, memory or read/write speed**. All processes of one app are added up, so a browser is one line and not 30
-- **Finds hidden memory use** that belongs to no app in the list, and names a likely suspect when there is one
+- **Finds hidden memory use** that belongs to no app in the list, and names a possible suspect when there is one
 - **History**: charts of the last hour and a list of slow moments with their cause, so you can check *after* the lag
 - **Closes an app safely**: it always asks you first, then asks the app to close normally so you can save your work. Force close is a separate second question
 - **Dark and light theme**, follows your Windows setting
@@ -83,7 +83,7 @@ Open the **Apps** tab and click **CPU**, **Memory** or **Read/write**. The app a
 Drivers and services can hold memory that belongs to no app. The panel points it out when it is a lot. Restarting the PC usually frees it.
 
 **Is it safe to close the apps it shows?**
-Windows' own parts are locked. Other apps are asked to close normally first, so they can offer to save your work. Only force close can lose unsaved work, and it asks you separately.
+Windows' own parts are locked. Other apps are asked to close normally first, so they can offer to save your work. Only ending an app at once can lose unsaved work. That is a separate red button, and it ends only the processes you confirmed.
 
 **Does "Read/write" mean disk use?**
 Mostly. It is everything an app reads and writes, which can include files that are already in memory. The disk figure at the top is the real use of the disk.
@@ -99,7 +99,7 @@ Not yet. The panel can be used with the keyboard for scrolling and switching tab
 
 ## Works well next to
 
-[Claude Session Overlay](https://github.com/Lahik/claude-code-session-overlay), which shows all your running Claude Code sessions on Windows. The panel opens beside that overlay and never covers it.
+[Claude Session Overlay](https://github.com/Lahik/claude-code-session-overlay), which shows all your running Claude Code sessions on Windows. The panel opens beside that overlay and moves aside when the overlay grows.
 
 ## Build from source
 

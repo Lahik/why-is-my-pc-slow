@@ -39,11 +39,16 @@ const WM_MORE: u32 = WM_APP + 3;
 const NIN_KEYSELECT: u32 = NIN_SELECT + 1;
 const TIMER: usize = 1;
 
+/// An app that was asked to close.
 struct Pending {
-    name: String,
-    procs: Vec<(u32, i64)>,
-    since: u64,
     key: String,
+    name: String,
+    /// The processes whose windows were asked. Only these may be offered for force close.
+    asked: Vec<(u32, i64)>,
+    /// Everything with the same name.
+    all: Vec<(u32, i64)>,
+    since: u64,
+    gone: Option<u64>,
 }
 
 struct Panel {
@@ -321,19 +326,7 @@ impl Panel {
             self.tray_look = look;
             let mut c = Canvas::new(size, size, 1.0);
             if c.ok() {
-                let gap = (size / 10).max(1);
-                let bar = (size - 2 * gap) / 3;
-                for (i, p) in c.pixels().iter_mut().enumerate() {
-                    let (x, y) = (i as i32 % size, i as i32 / size);
-                    let n = x / (bar + gap);
-                    *p = if n > 2 || x % (bar + gap) >= bar {
-                        0
-                    } else if size - y <= look[n as usize].0 {
-                        0xFF000000 | look[n as usize].1
-                    } else {
-                        0x70909090
-                    };
-                }
+                ui::tray_bars(&mut c, &look);
                 self.tray_icon = c.make_icon();
             }
         }
@@ -388,60 +381,70 @@ impl Panel {
 
     fn ask(&mut self, key: &str) {
         let Some(k) = self.known.iter().find(|k| k.app.key == key && k.closable) else { return };
-        let count = Windows::read().count(&k.app);
-        let n = k.app.procs.len();
-        let plural = |n: usize, one: &str, many: &str| if n == 1 { format!("1 {one}") } else { format!("{n} {many}") };
-        let force = count == 0;
-        let (title, text, button) = if force {
-            (
-                format!("End {}?", k.name),
-                format!(
-                    "It runs in the background without a window, so it cannot be asked to close. {} will be ended at once. Anything unsaved in it is lost, and other apps may depend on it.",
-                    if n == 1 { "Its process".into() } else { format!("All {n} of its processes") }
-                ),
-                "End it",
-            )
+        let (count, name) = (Windows::read().count(&k.app), &k.name);
+        let dialog = if count == 0 {
+            let force = apps::own_session(&k.app.procs);
+            let what = match force.len() {
+                1 => "It runs".into(),
+                n => format!("{n} processes named {key}.exe run"),
+            };
+            let ended = if force.len() == 1 { "It is ended" } else { "All of them are ended, even if they belong to different programs," };
+            Dialog {
+                key: key.into(),
+                title: format!("End {name}?"),
+                text: format!("{what} in the background without a window and cannot be asked to close. {ended} at once. Unsaved data is lost, and other apps may depend on it."),
+                button: "End it",
+                force,
+            }
         } else {
-            (
-                format!("Close {}?", k.name),
-                format!(
-                    "This closes {} ({}). The app is asked to close normally, so it can still ask you to save your work.",
-                    if count == 1 { "its window".into() } else { format!("all {count} of its windows") },
-                    plural(n, "process", "processes")
-                ),
-                "Close it",
-            )
+            let windows = if count == 1 { "its window".into() } else { format!("all {count} of its windows") };
+            Dialog {
+                key: key.into(),
+                title: format!("Close {name}?"),
+                text: format!("This closes {windows}. The app is asked to close normally, so it can still ask you to save your work."),
+                button: "Close it",
+                force: Vec::new(),
+            }
         };
-        self.ui.dialog = Some(Dialog { key: key.into(), title, text, button, force });
+        self.ui.dialog = Some(dialog);
     }
 
     fn confirmed(&mut self) {
         let Some(d) = self.ui.dialog.take() else { return };
-        self.mon.sample_apps();
-        self.refresh();
         let Some(k) = self.known.iter().find(|k| k.app.key == d.key && k.closable) else {
             return self.say("It is already closed.".into());
         };
         let (name, app) = (k.name.clone(), k.app.clone());
-        let procs = apps::own_session(&app.procs);
-        if d.force {
-            if apps::force_close(&procs) {
-                self.say(format!("{name} is closed."));
+        if !d.force.is_empty() {
+            self.say(if apps::force_close(&d.force) {
+                format!("{name} is closed.")
             } else {
-                self.say(format!("Windows did not allow closing all of {name}. It may be running as administrator. Task Manager can close it."));
-            }
-        } else if apps::ask_to_close(&app) == 0 {
-            self.say(format!("Windows did not allow closing {name}. It may be running as administrator. Task Manager can close it."));
-        } else {
-            self.say(format!("Asked {name} to close…"));
-            self.pending = Some(Pending { name, procs, since: now(), key: d.key });
+                format!("Windows did not allow closing all of {name}. It may be running as administrator. Task Manager can close it.")
+            });
+            return;
         }
+        let asked = apps::ask_to_close(&app);
+        if asked.is_empty() {
+            return self.say(format!("Windows did not allow closing {name}. It may be running as administrator. Task Manager can close it."));
+        }
+        self.say(format!("Asked {name} to close…"));
+        self.pending = Some(Pending { key: d.key, name, asked, all: apps::own_session(&app.procs), since: now(), gone: None });
     }
 
     fn check_pending(&mut self) {
-        let Some(p) = &self.pending else { return };
-        if !apps::running(&p.procs) {
-            let text = format!("{} is closed.", p.name);
+        let Some(p) = &mut self.pending else { return };
+        if apps::running(&p.asked) == 0 {
+            // Helper processes need a moment to follow.
+            let gone = *p.gone.get_or_insert(now());
+            let left = apps::running(&p.all);
+            if left > 0 && now() - gone < 3_000 {
+                return;
+            }
+            let text = match left {
+                0 => format!("{} is closed.", p.name),
+                1 => format!("{} is closed. 1 background process with the same name is still running.", p.name),
+                n => format!("{} is closed. {n} background processes with the same name are still running.", p.name),
+            };
             self.pending = None;
             self.say(text);
         } else if now() - p.since > 6_000 && self.ui.dialog.is_none() {
@@ -452,7 +455,7 @@ impl Panel {
                 title: format!("{} is still running", p.name),
                 text: "It may be waiting for you to save something, or it keeps running in the background. Look at its window first. Forcing it to close ends it at once, and unsaved work is lost.".into(),
                 button: "Force close",
-                force: true,
+                force: p.asked,
             });
         }
     }

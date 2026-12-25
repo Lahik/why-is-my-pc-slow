@@ -11,6 +11,15 @@ const GB: u64 = 1 << 30;
 
 pub fn run() -> bool {
     let a: Vec<String> = std::env::args().collect();
+    if a.get(1).map(String::as_str) == Some("--tray-icon") {
+        // --tray-icon <size> <out.bgra>
+        let size: i32 = a[2].parse().unwrap();
+        let mut c = Canvas::new(size, size, 1.0);
+        tray_bars(&mut c, &[(size / 3, DARK.green), (size * 9 / 10, DARK.red), (size * 6 / 10, DARK.amber)]);
+        let raw: Vec<u8> = c.pixels().iter().flat_map(|p| p.to_le_bytes()).collect();
+        std::fs::write(&a[3], raw).unwrap();
+        return true;
+    }
     if a.get(1).map(String::as_str) != Some("--render") {
         return false;
     }
@@ -83,9 +92,9 @@ pub fn run() -> bool {
     ui.tab = a[3].parse().unwrap();
     ui.light = a[4] == "light";
     ui.autostart = true;
-    let dialog = |title: &str, text: &str, button, force| Some(Dialog { key: "video".into(), title: title.into(), text: text.into(), button, force });
+    let dialog = |title: &str, text: &str, button, force| Some(Dialog { key: "video".into(), title: title.into(), text: text.into(), button, force: if force { vec![(1, 1)] } else { vec![] } });
     ui.dialog = match a[5].as_str() {
-        "close" => dialog("Close Video Editor?", "This closes its window (5 processes). The app is asked to close normally, so it can still ask you to save your work.", "Close it", false),
+        "close" => dialog("Close Video Editor?", "This closes its window. The app is asked to close normally, so it can still ask you to save your work.", "Close it", false),
         "force" => dialog("Video Editor is still running", "It may be waiting for you to save something, or it keeps running in the background. Look at its window first. Forcing it to close ends it at once, and unsaved work is lost.", "Force close", true),
         _ => None,
     };

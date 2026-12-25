@@ -58,7 +58,8 @@ pub struct Dialog {
     pub title: String,
     pub text: String,
     pub button: &'static str,
-    pub force: bool,
+    /// Exactly the processes that will be ended at once. Empty when the app is only asked to close.
+    pub force: Vec<(u32, i64)>,
 }
 
 pub struct Ui {
@@ -519,12 +520,30 @@ impl Ui {
         let yes = Box2::new(b.x + 28.0 + bw, by, bw, 34.0);
         c.fill(no, 7.0, if self.on(&Action::Cancel) { t.line } else { t.hover }, 1.0);
         c.text("Keep it open", no, 13.0, Font::Bold, t.text, Align::Center);
-        let color = if d.force { t.red } else { t.blue };
+        let color = if !d.force.is_empty() { t.red } else { t.blue };
         c.fill(yes, 7.0, color, if self.on(&Action::Confirm) { 0.85 } else { 1.0 });
         c.text(d.button, yes, 13.0, Font::Bold, t.on, Align::Center);
         self.hits.push((no, Action::Cancel));
         self.hits.push((yes, Action::Confirm));
         self.dialog = Some(d);
+    }
+}
+
+/// Three small bars for the tray: processor, memory and disk, each with a height and a colour.
+pub fn tray_bars(c: &mut Canvas, look: &[(i32, u32); 3]) {
+    let size = c.w;
+    let gap = (size / 10).max(1);
+    let bar = (size - 2 * gap) / 3;
+    for (i, p) in c.pixels().iter_mut().enumerate() {
+        let (x, y) = (i as i32 % size, i as i32 / size);
+        let n = x / (bar + gap);
+        *p = if n > 2 || x % (bar + gap) >= bar {
+            0
+        } else if size - y <= look[n as usize].0 {
+            0xFF000000 | look[n as usize].1
+        } else {
+            0x70909090
+        };
     }
 }
 

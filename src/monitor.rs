@@ -442,6 +442,21 @@ mod tests {
     }
 
     #[test]
+    fn a_slow_minute_is_logged_with_the_app_behind_it() {
+        let mut m = Monitor::new();
+        m.sample_apps();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        (m.sum, m.count) = ([95.0 * 12.0, 97.0 * 12.0, 40.0 * 12.0], 12);
+        m.close_minute(|a| a.key.clone());
+        let kinds: Vec<_> = m.events.iter().map(|e| (e.kind, e.peak.round() as i32, e.minutes)).collect();
+        assert_eq!(kinds, [(CPU, 95, 1), (MEM, 97, 1)]);
+        let biggest = m.apps.iter().max_by_key(|a| a.mem).unwrap();
+        assert_eq!(m.events[1].app, biggest.key);
+        assert!(m.apps.iter().any(|a| a.key == m.events[0].app));
+        assert_eq!((m.minutes.len(), m.count, m.used.len()), (1, 0, 0));
+    }
+
+    #[test]
     fn matches_the_official_memory_figures() {
         use windows_sys::Win32::System::ProcessStatus::{GetPerformanceInfo, PERFORMANCE_INFORMATION};
         let m = Monitor::new();
